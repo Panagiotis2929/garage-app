@@ -23,10 +23,10 @@
 
 ## Repository Structure
 ```text
-├── app/src/            # Flask REST API, SQLite DB, services, and plain HTML/JS UI
-├── diagrams/           # UML diagrams (.drawio source files + .png renders)
-├── presentation/       # 10-minute design-focused presentation (slides.pptx)
-└── report/             # Complete project report (report.docx)
+├── app/src/           
+├── diagrams/          
+├── presentation/       
+└── report/             
 ```
 
 ---
