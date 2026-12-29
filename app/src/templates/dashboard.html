@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="el">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Αρχική - AutoCare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/style.css" rel="stylesheet">
+</head>
+<body>
+<div id="navbar"></div>
+<div class="container mb-5">
+    <div id="alerts"></div>
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h3 class="fw-bold mb-0">Πίνακας Ελέγχου</h3>
+            <div class="text-muted small">Επισκόπηση εκκρεμών δελτίων και πρόσφατων επισκέψεων</div>
+        </div>
+        <button class="btn btn-outline-secondary btn-sm no-print" onclick="window.print()"><i class="bi bi-printer me-1"></i>Εκτύπωση</button>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="card stat-card stat-warn p-3">
+                <div class="text-muted small fw-semibold">Εκκρεμή Δελτία Εργασίας</div>
+                <div id="pendingCount" class="fs-2 fw-bold text-warning mt-1">0</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card stat-card p-3">
+                <div class="text-muted small fw-semibold">Τρέχουσα Ωριαία Χρέωση</div>
+                <div id="hourlyRate" class="fs-2 fw-bold text-primary mt-1">-</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card stat-card stat-ok p-3">
+                <div class="text-muted small fw-semibold">Πρόσφατες Επισκέψεις</div>
+                <div id="totalOrders" class="fs-2 fw-bold text-success mt-1">0</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header fw-bold d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-clipboard2-pulse me-2 text-primary"></i>Πρόσφατα Δελτία Εργασίας</span>
+            <a href="/customers" class="btn btn-sm btn-primary no-print"><i class="bi bi-plus-lg me-1"></i>Νέα Επίσκεψη</a>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead>
+                    <tr><th>#</th><th>Ημ. Εισόδου</th><th>Όχημα</th><th>Πελάτης</th><th>Μηχανικός</th><th>Κατάσταση</th><th>Σύνολο (με ΦΠΑ)</th><th class="no-print"></th></tr>
+                </thead>
+                <tbody id="ordersBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/static/common.js"></script>
+<script>
+async function load() {
+    await initNav();
+    const data = await api("/api/dashboard");
+    if (!data) return;
+    document.getElementById("pendingCount").textContent = data.pending_count;
+    document.getElementById("hourlyRate").textContent = `${Number(data.hourly_rate).toFixed(2)} € / ώρα`;
+    document.getElementById("totalOrders").textContent = data.orders.length;
+
+    const tbody = document.getElementById("ordersBody");
+    if (!data.orders.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-4">Δεν υπάρχουν δελτία εργασίας ακόμα. Πηγαίνετε στους Πελάτες &amp; Οχήματα για να ανοίξετε το πρώτο!</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = data.orders.map(o => `
+        <tr>
+            <td class="fw-semibold">#${o.id}</td>
+            <td>${escapeHtml(o.entry_date)}</td>
+            <td><strong>${escapeHtml(o.plate)}</strong> <span class="text-muted">(${escapeHtml(o.brand)} ${escapeHtml(o.model)})</span></td>
+            <td>${escapeHtml(o.customer_name)}</td>
+            <td>${escapeHtml(o.mechanic_name || "-")}</td>
+            <td>${o.status === "pending"
+                ? `<span class="badge bg-warning text-dark">Εκκρεμές</span>`
+                : `<span class="badge bg-success">Κλειστό</span>`}</td>
+            <td class="fw-semibold">${Number(o.total_cost).toFixed(2)} €</td>
+            <td class="no-print"><a href="/order?id=${o.id}" class="btn btn-sm btn-outline-primary">Άνοιγμα</a></td>
+        </tr>`).join("");
+}
+load();
+</script>
+</body>
+</html>

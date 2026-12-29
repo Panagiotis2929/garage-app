@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="el">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Δελτίο Εργασίας</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/style.css" rel="stylesheet">
+</head>
+<body>
+<div id="navbar"></div>
+<div class="container mb-5">
+    <div id="alerts"></div>
+    <div id="content"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/static/common.js"></script>
+<script>
+const orderId = new URLSearchParams(window.location.search).get("id");
+
+async function load() {
+    const me = await initNav();
+    if (!me || !orderId) return;
+    const data = await api(`/api/orders/${orderId}`);
+    if (!data) return;
+
+    const o = data.order;
+    const c = data.costs;
+    const isPending = o.status === "pending";
+    const isMech = ["owner", "mechanic"].includes(me.role);
+    const isRec = ["owner", "receptionist"].includes(me.role);
+
+    const subject = encodeURIComponent(`Δελτίο Εργασίας #${o.id} - ${o.plate}`);
+    const bodyText = encodeURIComponent([
+        `Αγαπητέ/ή ${o.customer_name},`,
+        `Σύνοψη Δελτίου Εργασίας #${o.id} (${o.brand} ${o.model} - ${o.plate}):`,
+        `Είσοδος: ${o.entry_date} | Έξοδος: ${o.exit_date || "-"}`,
+        `Χιλιόμετρα: ${o.odometer} km`,
+        `Εργασίες: ${o.tasks_done || "-"}`,
+        `Εργασία: ${c.labor_cost.toFixed(2)} € | Ανταλλακτικά: ${c.parts_cost.toFixed(2)} €`,
+        `ΦΠΑ 24%: ${c.vat.toFixed(2)} € | ΣΥΝΟΛΟ: ${c.total.toFixed(2)} €`,
+        `Παραστατικό: ${o.receipt_number || "-"}`
+    ].join("\n"));
+    const mailtoUrl = `mailto:${o.customer_email}?subject=${subject}&body=${bodyText}`;
+
+    const presetOpts = data.presets.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${p.default_hours} ώρες)</option>`).join("");
+    const mechOpts = data.mechanics.map(m => `<option value="${m.id}" ${o.mechanic_id === m.id ? "selected" : ""}>${escapeHtml(m.full_name)}</option>`).join("");
+    const partOpts = data.all_parts.map(p => `<option value="${p.id}">${escapeHtml(p.code)} — ${escapeHtml(p.description)} (${Number(p.price).toFixed(2)} €)</option>`).join("");
+
+    const partRows = data.order_parts.length ? data.order_parts.map(op => `
+        <tr>
+            <td>${escapeHtml(op.code)}</td>
+            <td>${escapeHtml(op.description)}</td>
+            <td>${op.quantity}</td>
+            <td>${Number(op.unit_price).toFixed(2)} €</td>
+            <td>${Number(op.line_total).toFixed(2)} €</td>
+            <td class="no-print">${isPending && isMech ? `<button class="btn btn-sm btn-outline-danger py-0" onclick="delPart(${op.id})">×</button>` : ""}</td>
+        </tr>`).join("") : `<tr><td colspan="6" class="text-muted text-center">Δεν έχουν προστεθεί ανταλλακτικά.</td></tr>`;
+
+    const photoCards = data.photos.length ? data.photos.map(ph => `
+        <div class="col-6">
+            <a href="/static/uploads/${encodeURIComponent(ph.filename)}" target="_blank">
+                <img src="/static/uploads/${encodeURIComponent(ph.filename)}" class="photo-thumb border">
+            </a>
+            <div class="small mt-1">
+                <span class="badge bg-${ph.photo_type === "intake" ? "secondary" : "danger"}">${ph.photo_type === "intake" ? "Παραλαβή" : "Βλάβη"}</span>
+                ${escapeHtml(ph.caption)}
+            </div>
+        </div>`).join("") : `<div class="col-12 text-muted small">Δεν έχουν προστεθεί φωτογραφίες.</div>`;
+
+    document.getElementById("content").innerHTML = `
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <h3 class="mb-0">
+                    Δελτίο Εργασίας #${o.id}
+                    <span class="badge bg-${isPending ? "warning text-dark" : "success"} fs-6">${isPending ? "Εκκρεμές" : "Κλειστό"}</span>
+                </h3>
+                <div class="text-muted small">
+                    Όχημα: <a href="/vehicle?id=${o.vehicle_id}">${escapeHtml(o.plate)}</a> (${escapeHtml(o.brand)} ${escapeHtml(o.model)}) |
+                    Πελάτης: ${escapeHtml(o.customer_name)} (ΑΦΜ: ${escapeHtml(o.customer_afm)})
+                </div>
+            </div>
+            <div class="d-flex gap-2 no-print">
+                <button class="btn btn-outline-secondary btn-sm" onclick="window.print()">Εκτύπωση</button>
+                ${isRec ? `
+                    <a href="${mailtoUrl}" class="btn btn-outline-primary btn-sm">E-mail Πελάτη</a>
+                    <button class="btn btn-sm btn-${o.email_sent ? "success" : "primary"}" onclick="markEmail()">
+                        ${o.email_sent ? "Εστάλη Ηλεκτρονικά ✓" : "Σήμανση ως Απεσταλμένο"}
+                    </button>` : ""}
+            </div>
+        </div>
+
+        <div class="card shadow-sm mb-3"><div class="card-body row g-2 small">
+            <div class="col-md-3"><strong>Ημ. Εισόδου:</strong> ${escapeHtml(o.entry_date)}</div>
+            <div class="col-md-3"><strong>Ημ. Εξόδου:</strong> ${escapeHtml(o.exit_date || "Εκκρεμεί")}</div>
+            <div class="col-md-3"><strong>Χιλιόμετρα:</strong> ${o.odometer} km</div>
+            <div class="col-md-3"><strong>Παραστατικό:</strong> ${escapeHtml(o.receipt_number || "Εκκρεμεί")}</div>
+            <div class="col-12"><strong>Περιγραφή πελάτη:</strong> ${escapeHtml(o.customer_issue)}</div>
+            ${o.odometer_justification ? `<div class="col-12 text-danger"><strong>Αιτιολόγηση χιλιομετρητή:</strong> ${escapeHtml(o.odometer_justification)}</div>` : ""}
+        </div></div>
+
+        <div class="row g-4">
+            <div class="col-md-7">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header fw-bold">Διάγνωση &amp; Εργασίες</div>
+                    <div class="card-body">
+                        ${isPending && isMech ? `
+                        <form id="presetForm" class="row g-2 mb-3 no-print">
+                            <div class="col-8"><select name="preset_id" class="form-select form-select-sm" required><option value="">-- Εφαρμογή Προτύπου --</option>${presetOpts}</select></div>
+                            <div class="col-4"><button class="btn btn-sm btn-outline-success w-100">Εφαρμογή</button></div>
+                        </form>
+                        <form id="workForm">
+                            <div class="row g-2 mb-2">
+                                <div class="col-md-6"><label class="form-label small">Μηχανικός</label><select name="mechanic_id" class="form-select form-select-sm"><option value="">-- Επιλογή --</option>${mechOpts}</select></div>
+                                <div class="col-md-6"><label class="form-label small">Ώρες Εργασίας (× ${Number(o.hourly_rate).toFixed(2)} €)</label><input type="number" step="0.25" min="0" name="labor_hours" class="form-control form-control-sm" value="${o.labor_hours}"></div>
+                            </div>
+                            <div class="mb-2"><label class="form-label small">Διάγνωση</label><textarea name="diagnosis" class="form-control form-control-sm" rows="2">${escapeHtml(o.diagnosis)}</textarea></div>
+                            <div class="mb-2"><label class="form-label small">Εργασίες</label><textarea name="tasks_done" class="form-control form-control-sm" rows="3">${escapeHtml(o.tasks_done)}</textarea></div>
+                            <button class="btn btn-primary btn-sm no-print">Αποθήκευση Εργασιών</button>
+                        </form>` : `
+                        <p class="mb-1"><strong>Μηχανικός:</strong> ${escapeHtml(o.mechanic_name || "-")}</p>
+                        <p class="mb-1"><strong>Ώρες Εργασίας:</strong> ${o.labor_hours} (× ${Number(o.hourly_rate).toFixed(2)} €)</p>
+                        <p class="mb-1"><strong>Διάγνωση:</strong> ${escapeHtml(o.diagnosis || "-")}</p>
+                        <p class="mb-0"><strong>Εργασίες:</strong><br>${escapeHtml(o.tasks_done || "-")}</p>`}
+                    </div>
+                </div>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header fw-bold">Ανταλλακτικά</div>
+                    <div class="card-body">
+                        ${isPending && isMech ? `
+                        <form id="partForm" class="row g-2 mb-3 no-print">
+                            <div class="col-7"><select name="part_id" class="form-select form-select-sm" required>${partOpts}</select></div>
+                            <div class="col-2"><input type="number" name="quantity" value="1" min="1" class="form-control form-control-sm"></div>
+                            <div class="col-3"><button class="btn btn-sm btn-success w-100">Προσθήκη</button></div>
+                        </form>` : ""}
+                        <table class="table table-sm mb-0">
+                            <thead><tr><th>Κωδικός</th><th>Περιγραφή</th><th>Ποσ.</th><th>Τιμή</th><th>Σύνολο</th><th class="no-print"></th></tr></thead>
+                            <tbody>${partRows}</tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-5">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header fw-bold">Ανάλυση Κόστους</div>
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between"><span>Εργασία (${o.labor_hours} ώρ. × ${Number(o.hourly_rate).toFixed(2)} €):</span><strong>${c.labor_cost.toFixed(2)} €</strong></div>
+                        <div class="d-flex justify-content-between"><span>Ανταλλακτικά:</span><strong>${c.parts_cost.toFixed(2)} €</strong></div>
+                        <hr class="my-2">
+                        <div class="d-flex justify-content-between"><span>Καθαρή Αξία:</span><span>${c.subtotal.toFixed(2)} €</span></div>
+                        <div class="d-flex justify-content-between"><span>ΦΠΑ 24%:</span><span>${c.vat.toFixed(2)} €</span></div>
+                        <hr class="my-2">
+                        <div class="d-flex justify-content-between fs-5 fw-bold text-primary"><span>ΤΕΛΙΚΟ ΣΥΝΟΛΟ:</span><span>${c.total.toFixed(2)} €</span></div>
+                    </div>
+                </div>
+
+                ${isPending && isRec ? `
+                <div class="card shadow-sm mb-3 border-success no-print">
+                    <div class="card-header bg-success text-white fw-bold">Κλείσιμο Δελτίου Εργασίας</div>
+                    <div class="card-body">
+                        <form id="closeForm">
+                            <div class="mb-2"><label class="form-label small">Ημερομηνία Εξόδου</label><input type="date" name="exit_date" class="form-control form-control-sm" value="${me.today}" required></div>
+                            <div class="mb-3"><label class="form-label small">Αριθμός Απόδειξης / Τιμολογίου</label><input name="receipt_number" class="form-control form-control-sm" placeholder="π.χ. ΑΠΥ-2027-001" required></div>
+                            <button class="btn btn-success btn-sm w-100">Οριστικό Κλείσιμο Δελτίου</button>
+                        </form>
+                    </div>
+                </div>` : ""}
+
+                <div class="card shadow-sm">
+                    <div class="card-header fw-bold">Φωτογραφίες Παραλαβής &amp; Βλαβών</div>
+                    <div class="card-body">
+                        <form id="photoForm" class="mb-3 no-print">
+                            <div class="mb-2"><input type="file" name="photo" accept="image/*" class="form-control form-control-sm" required></div>
+                            <div class="row g-2 mb-2">
+                                <div class="col-5"><select name="photo_type" class="form-select form-select-sm"><option value="intake">Παραλαβή (φθορές)</option><option value="fault">Βλάβη</option></select></div>
+                                <div class="col-7"><input name="caption" class="form-control form-control-sm" placeholder="Περιγραφή"></div>
+                            </div>
+                            <button class="btn btn-sm btn-outline-primary w-100">Ανέβασμα Φωτογραφίας</button>
+                        </form>
+                        <div class="row g-2">${photoCards}</div>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("submit", fn); };
+    bind("presetForm", async (e) => {
+        e.preventDefault();
+        const res = await api(`/api/orders/${orderId}/preset`, "POST", Object.fromEntries(new FormData(e.target)));
+        if (res) { showAlert("Το πρότυπο εφαρμόστηκε."); load(); }
+    });
+    bind("workForm", async (e) => {
+        e.preventDefault();
+        const res = await api(`/api/orders/${orderId}/work`, "POST", Object.fromEntries(new FormData(e.target)));
+        if (res) { showAlert("Οι εργασίες αποθηκεύτηκαν."); load(); }
+    });
+    bind("partForm", async (e) => {
+        e.preventDefault();
+        const res = await api(`/api/orders/${orderId}/parts`, "POST", Object.fromEntries(new FormData(e.target)));
+        if (res) load();
+    });
+    bind("closeForm", async (e) => {
+        e.preventDefault();
+        const res = await api(`/api/orders/${orderId}/close`, "POST", Object.fromEntries(new FormData(e.target)));
+        if (res) { showAlert("Το δελτίο έκλεισε επιτυχώς."); load(); }
+    });
+    bind("photoForm", async (e) => {
+        e.preventDefault();
+        const res = await api(`/api/orders/${orderId}/photos`, "POST", new FormData(e.target));
+        if (res) { showAlert("Η φωτογραφία ανέβηκε."); load(); }
+    });
+}
+
+async function delPart(opId) {
+    const res = await api(`/api/orders/${orderId}/parts/${opId}`, "DELETE");
+    if (res) load();
+}
+
+async function markEmail() {
+    const res = await api(`/api/orders/${orderId}/email`, "POST");
+    if (res) { showAlert("Σημειώθηκε ως απεσταλμένο στον πελάτη."); load(); }
+}
+
+load();
+</script>
+</body>
+</html>
